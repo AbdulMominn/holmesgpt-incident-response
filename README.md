@@ -1,209 +1,80 @@
-# 🤖 AI-Assisted Incident Response with HolmesGPT
+# HolmesGPT Incident Response
 
-This project deploys a full Kubernetes-based observability and automated incident investigation stack using **HolmesGPT**, **Prometheus**, and **Alertmanager** on **Google Kubernetes Engine (GKE)** via Terraform.
+A Kubernetes incident investigation setup that routes Prometheus alerts through HolmesGPT and delivers analysis to Slack.
 
-It automatically detects alerts, analyzes them using AI, and sends actionable insights directly to Slack.
+## Overview
 
----
+Terraform defines Google Kubernetes Engine infrastructure and deploys monitoring and investigation components. A Flask adapter receives Alertmanager webhooks, requests analysis from HolmesGPT and forwards results to Slack.
 
-## 🚀 Architecture Overview
+## Technology stack
 
-- **GKE Cluster**: Provisioned entirely via Terraform.
-- **kube-prometheus-stack** for monitoring:
-    - Prometheus
-    - Alertmanager
-    - Grafana
-- **HolmesGPT**: AI-powered incident investigation.
-- **Custom Flask Adapter**:
-    - Receives webhooks from Alertmanager.
-    - Formats and sends data to HolmesGPT.
-    - Posts the resulting analysis to Slack.
+- Terraform and Google Cloud GKE
+- Kubernetes and Helm
+- Prometheus, Alertmanager and Grafana
+- HolmesGPT
+- Python, Flask and Requests
 
----
+## How it works
 
-## 📁 Project Structure
+1. Prometheus evaluates monitoring rules.
+2. Alertmanager sends alerts to the adapter.
+3. The adapter submits investigation requests to HolmesGPT.
+4. The adapter sends the resulting analysis to Slack.
+
+The repository includes test workloads for several failure scenarios.
+
+## Project structure
 
 ```text
-.
-├── kubernetes/
-│   ├── namespaces/
-│   │   ├── holmesgpt/
-│   │   │   ├── adapter-service.yaml
-│   │   │   ├── holmesgpt-adapter.yaml
-│   │   │   └── values.yaml
-│   │   ├── monitoring/
-│   │   │   ├── alertmanager.yaml
-│   │   │   └── values.yaml
-│   │   └── test-apps/
-│
-├── scripts/
-│   ├── Dockerfile
-│   ├── adapter.py
-│   └── requirements.txt
-│
-├── terraform/
-│   ├── main.tf
-│   ├── gke.tf
-│   ├── providers.tf
-│   ├── variables.tf
-│   └── outputs.tf
-│
-└── README.md
-⚙️ Prerequisites
-Before you begin, ensure you have the following installed and configured:
+terraform/                 Cloud and Kubernetes provisioning
+kubernetes/namespaces/     Monitoring, HolmesGPT and test workload manifests
+scripts/adapter.py         Flask webhook adapter
+scripts/Dockerfile         Adapter container build
+scripts/requirements.txt   Python dependencies
+```
 
-Terraform
+## Setup
 
-Google Cloud CLI (gcloud)
+### Prerequisites
 
-kubectl
+- A Google Cloud project with billing and the permissions required to provision GKE and networking
+- Terraform and Google Cloud authentication
+- Access to the model provider used by HolmesGPT and a Slack webhook for notifications
 
-Helm
+### Review infrastructure
 
-A GCP project with billing enabled.
+Review the variables in `terraform/variables.tf` and provider configuration in `terraform/providers.tf`. Supply project, region and authentication settings for your environment. Keep secrets outside version control.
 
-🏗️ Deployment
-1. Initialize Terraform
-Bash
+From the Terraform directory, initialize providers and review the plan before applying:
+
+```bash
 cd terraform
 terraform init
-2. Apply Infrastructure
-Bash
-terraform apply
-This command will:
+terraform validate
+terraform plan
+```
 
-Create a GKE cluster and set up networking.
+Applying the plan creates cloud resources that can incur charges. Review the plan and configure the required credentials before running `terraform apply`.
 
-Deploy the Prometheus monitoring stack.
+### Adapter development
 
-Deploy HolmesGPT and the Adapter service.
+From the repository root, install the adapter dependencies in a virtual environment:
 
-Apply the necessary Kubernetes resources.
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r scripts/requirements.txt
+```
 
-🔐 Secrets
-The system securely pulls the required API keys from Google Secret Manager.
+The adapter listens on port 8080 when run directly with `python scripts/adapter.py`. Its configuration includes the HolmesGPT URL and Slack webhook. Review the adapter configuration before running it.
 
-Secret name (default): openai-api-key
+## Validation
 
-Injected into Kubernetes as: holmes-secrets
+- `GET /health` returns the adapter health status and cache size.
+- `POST /alert` accepts an Alertmanager webhook payload and triggers investigation.
 
-🔌 Connect to the Cluster
-After the deployment finishes, configure kubectl to interact with your new cluster:
+Check the deployed services and adapter logs in Kubernetes when validating the alert flow. The manifests include test workloads under `kubernetes/namespaces/test-apps/`.
 
-Bash
-gcloud container clusters get-credentials terraform-test-cluster \
-  --region europe-west1 \
-  --project holmesgpt
-📊 Access Monitoring Stack
-Alertmanager
-To view the Alertmanager dashboard:
+## Resource cleanup
 
-Bash
-kubectl port-forward -n monitoring svc/lab-project-kube-prometheu-alertmanager 9093
-Open your browser to: http://localhost:9093
-
-Prometheus
-To view the Prometheus dashboard:
-
-Bash
-kubectl port-forward -n monitoring svc/lab-project-kube-prometheu-prometheus 9090:9090
-Open your browser to: http://localhost:9090
-
-🤖 Adapter Service
-The adapter is a custom Flask service that bridges Alertmanager and HolmesGPT.
-
-Key Features:
-
-Webhook Receiver: Receives raw alerts from Alertmanager.
-
-Smart Filtering: Skips noisy/default alerts (e.g., Watchdog, InfoInhibitor).
-
-Deduplication: Implements a 5-minute cache to prevent spamming the AI or Slack.
-
-Slack Integration: Delivers the final, human-readable analysis directly to your Slack channel.
-
-Detailed Logging: Provides full visibility into the alert pipeline.
-
-📜 Viewing Logs
-Monitor the services to see alerts being processed in real-time.
-
-Adapter Logs:
-
-Bash
-kubectl logs deploy/holmes-adapter -n holmesgpt -f
-HolmesGPT Logs:
-
-Bash
-kubectl logs deploy/holmes-gpt-holmes -n holmesgpt -f
-These logs will show received alerts, triggered investigations, responses from HolmesGPT, and Slack delivery statuses.
-
-🌐 Service Endpoints
-The Adapter service exposes the following endpoints:
-
-/health → standard health check.
-
-/alert → receives Alertmanager webhooks.
-
-🐳 Docker
-The Adapter container is built using the following Dockerfile:
-
-Dockerfile
-FROM python:3.11-slim
-
-WORKDIR /app
-
-COPY requirements.txt .
-COPY adapter.py .
-
-RUN pip install -r requirements.txt
-
-EXPOSE 8080
-
-CMD ["python","adapter.py"]
-🔁 Workflow
-Detection: Prometheus detects an issue in the cluster.
-
-Routing: Alertmanager routes the alert to the Flask Adapter.
-
-Filtration: Adapter processes, deduplicates, and sends the data to HolmesGPT.
-
-Analysis: HolmesGPT investigates the root cause using AI.
-
-Notification: The final analysis and remediation steps are posted to Slack.
-
-🧩 Customization
-You can easily adapt this project to your specific needs by modifying:
-
-Alert Filtering: Adjust the SKIP_ALERTS variable in adapter.py.
-
-Cache Duration: Change the CACHE_TTL in adapter.py to tune deduplication.
-
-Slack Integration: Update the Slack webhook URL.
-
-Helm Values: Tweak configurations for monitoring and HolmesGPT in the /kubernetes manifests.
-
-🛑 Cleanup
-To tear down the cluster and destroy all provisioned resources to avoid further GCP charges:
-
-Bash
-cd terraform
-terraform destroy
-📌 Notes
-Cost Efficiency: The Terraform configuration uses preemptible nodes to keep experimentation costs low.
-
-Purpose: Designed primarily for learning, testing, and experimentation.
-
-Future Extensions: Can be easily extended to include auto-remediation scripts, integration with incident tracking tools (like Jira/PagerDuty), or multi-cluster support.
-
-🧪 Test Scenarios
-
-Scenario	        File	                              Description
-CrashLoop	        crashloopDeployment.yaml	            Exit code 1 crash
-OOMKilled	        testOOMDeployment.yaml	                Memory limit exceeded
-ImagePullBackOff	pullFailDeployment.yaml	                Invalid image
-Init Failure	    initContainerFailDeployment.yaml        Dependency missing
-CPU Throttling	    cpuThrottlingDeployment.yaml	        Very low CPU
-Disk Full	        DiskFullDeployment.yaml	                Storage exhaustion
-Verbose Logs	    logsTestingDeployment.yaml	            10k log lines
-Secret Leakage	    secretKeyLeakDeployment.yaml	        Logs secrets
-Healthy Baseline	nginxDeployment.yaml	                Control test
+If you provision the infrastructure, review the Terraform state and a destruction plan before using `terraform destroy`. Confirm that the resources belong to this deployment and check your cloud account for remaining resources.
